@@ -73,10 +73,13 @@ static float ProceduralTerrainHeight(float worldX, float worldZ)
 static float TerrainHeightFromMap(float worldX, float worldZ)
 {
     const float mapWorldSize = HEIGHTMAP_CHUNK_SPAN * CHUNK_SIZE;
-    float mapX = (worldX / mapWorldSize + 0.5f) * (terrainHeightmap.width - 1);
-    float mapZ = (worldZ / mapWorldSize + 0.5f) * (terrainHeightmap.height - 1);
-    mapX = Clamp(mapX, 0.0f, (float)(terrainHeightmap.width - 1));
-    mapZ = Clamp(mapZ, 0.0f, (float)(terrainHeightmap.height - 1));
+    float u = worldX / mapWorldSize + 0.5f;
+    float v = worldZ / mapWorldSize + 0.5f;
+    u -= floorf(u);
+    v -= floorf(v);
+
+    float mapX = u * (terrainHeightmap.width - 1);
+    float mapZ = v * (terrainHeightmap.height - 1);
 
     int x0 = (int)floorf(mapX);
     int z0 = (int)floorf(mapZ);
@@ -93,7 +96,14 @@ static float TerrainHeightFromMap(float worldX, float worldZ)
     float bottom = h01 + (h11 - h01) * tx;
     float height = top + (bottom - top) * tz;
 
-    return (height - 0.5f) * HEIGHTMAP_HEIGHT_SCALE;
+    // Fade the height to the same baseline at each tile edge so repeats join smoothly.
+    const float seamWidth = 0.02f;
+    float edgeDistance = fminf(fminf(u, 1.0f - u),
+                               fminf(v, 1.0f - v));
+    float fade = Clamp(edgeDistance / seamWidth, 0.0f, 1.0f);
+    fade = fade * fade * (3.0f - 2.0f * fade);
+
+    return (height - 0.5f) * HEIGHTMAP_HEIGHT_SCALE * fade;
 }
 
 static float TerrainHeight(float worldX, float worldZ)
