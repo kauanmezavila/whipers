@@ -6,6 +6,7 @@
 #include <stddef.h>
 
 #define WEAPON_SPRITE_PATH "assets/weapons/pistol.png"
+#define WEAPON_SHOT_SPRITE_PATH "assets/weapons/pistol-shot.png"
 #define PISTOL_MAGAZINE 12
 #define PISTOL_RESERVE 48
 #define PISTOL_DAMAGE 34.0f
@@ -41,6 +42,14 @@ void WeaponInit(Weapon *weapon, Camera3D camera)
         weapon->spriteLoaded = weapon->sprite.id > 0;
         if (weapon->spriteLoaded)
             SetTextureFilter(weapon->sprite, TEXTURE_FILTER_BILINEAR);
+    }
+
+    if (FileExists(WEAPON_SHOT_SPRITE_PATH))
+    {
+        weapon->spriteShot = LoadTexture(WEAPON_SHOT_SPRITE_PATH);
+        weapon->shotSpriteLoaded = weapon->spriteShot.id > 0;
+        if (weapon->shotSpriteLoaded)
+            SetTextureFilter(weapon->spriteShot, TEXTURE_FILTER_BILINEAR);
     }
 }
 
@@ -90,7 +99,7 @@ void WeaponUpdate(Weapon *weapon, Camera3D camera)
 
     weapon->ammoInMagazine--;
     weapon->nextShotTime = now + weapon->fireInterval;
-    weapon->tracerEndTime = now + 0.07;
+    weapon->tracerEndTime = now + 0.25;
     weapon->shotThisFrame = true;
     weapon->tracerActive = true;
 }
@@ -110,25 +119,29 @@ void WeaponDrawHUD(const Weapon *weapon)
     int screenWidth = GetScreenWidth();
     int screenHeight = GetScreenHeight();
 
-    if (weapon->spriteLoaded)
+    const Texture2D *sprite = weapon->spriteLoaded ? &weapon->sprite : NULL;
+    if (weapon->shotSpriteLoaded && GetTime() < weapon->tracerEndTime)
+        sprite = &weapon->spriteShot;
+
+    if (sprite != NULL)
     {
         float maxWidth = screenWidth * 0.50f;
         float maxHeight = screenHeight * 0.68f;
-        float scale = fminf(maxWidth / weapon->sprite.width,
-                            maxHeight / weapon->sprite.height);
-        float width = weapon->sprite.width * scale;
-        float height = weapon->sprite.height * scale;
-        Rectangle source = {0, 0, (float)weapon->sprite.width,
-                            (float)weapon->sprite.height};
+        float scale = fminf(maxWidth / sprite->width,
+                            maxHeight / sprite->height);
+        float width = sprite->width * scale;
+        float height = sprite->height * scale;
+        Rectangle source = {0, 0, (float)sprite->width,
+                            (float)sprite->height};
         Rectangle destination = {screenWidth - width + 20.0f,
                                  screenHeight - height + 12.0f,
                                  width, height};
-        DrawTexturePro(weapon->sprite, source, destination,
+        DrawTexturePro(*sprite, source, destination,
                        (Vector2){0, 0}, 0.0f, WHITE);
     }
 
     const char *ammoText = weapon->reloading
-                               ? "RECARREGANDO..."
+                               ? "RELOADING..."
                                : TextFormat("%02i / %02i", weapon->ammoInMagazine, weapon->reserveAmmo);
     int textWidth = MeasureText(ammoText, 20);
     DrawText(ammoText, screenWidth - textWidth - 24, screenHeight - 34,
@@ -167,5 +180,7 @@ void WeaponUnload(Weapon *weapon)
 {
     if (weapon->spriteLoaded)
         UnloadTexture(weapon->sprite);
+    if (weapon->shotSpriteLoaded)
+        UnloadTexture(weapon->spriteShot);
     *weapon = (Weapon){0};
 }

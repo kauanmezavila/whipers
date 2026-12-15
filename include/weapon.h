@@ -7,7 +7,9 @@
 typedef struct Weapon
 {
     Texture2D sprite;
+    Texture2D spriteShot;
     bool spriteLoaded;
+    bool shotSpriteLoaded;
 
     int magazineCapacity;
     int ammoInMagazine;
