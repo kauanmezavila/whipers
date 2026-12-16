@@ -29,6 +29,3 @@ raylib/
 .DS_Store
 Thumbs.db
 
-# Local game saves
-/saves/*
-!/saves/.gitkeep

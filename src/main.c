@@ -4,6 +4,7 @@
 #include "world.h"
 #include "blur.h"
 #include "weapon.h"
+#include "enemy.h"
 
 typedef struct
 {
@@ -91,6 +92,8 @@ int main(void)
     BlurInit();
     Weapon weapon;
     WeaponInit(&weapon, player.camera);
+    EnemySystem enemies;
+    EnemySystemInit(&enemies, player.camera.position);
     InitAudioDevice();
     Sound pistolShot = LoadSound("assets/audio/gun-shot.mp3");
     Sound pistolReload = LoadSound("assets/audio/gun-reload.mp3");
@@ -104,6 +107,17 @@ int main(void)
         PlayerUpdate(&player);
         WorldUpdate(player.camera.position);
         WeaponUpdate(&weapon, player.camera);
+        EnemySystemUpdate(&enemies, &player, weapon.shotThisFrame);
+
+        if (weapon.shotThisFrame)
+        {
+            for (int i = 0; i < EnemySystemCapacity(); i++)
+            {
+                Vector3 hitPoint;
+                if (WeaponHitsBox(&weapon, EnemyGetBounds(&enemies, i), &hitPoint))
+                    EnemyApplyDamage(&enemies, i, WeaponGetDamage(&weapon));
+            }
+        }
 
         if (weapon.shotThisFrame)
             PlaySound(pistolShot);
@@ -130,6 +144,7 @@ int main(void)
 
         BeginMode3D(player.camera);
         WorldDraw();
+        EnemySystemDraw(&enemies);
         WeaponDrawWorld(&weapon);
         EndMode3D();
 
@@ -149,12 +164,14 @@ int main(void)
     }
 
     EnableCursor();
+    BlurUnload();
     UnloadTexture(whiteTex);
     UnloadRenderTexture(skyTarget);
     UnloadShader(shader);
     UnloadSound(pistolShot);
     CloseAudioDevice();
     WeaponUnload(&weapon);
+    EnemySystemUnload(&enemies);
     WorldUnload();
     CloseWindow();
     return 0;

@@ -16,6 +16,7 @@ add_executable(whispers
     src/world/world.c
     src/render/blur.c
     src/weapon/weapon.c
+    src/enemy/enemy.c
 )
 
 target_include_directories(whispers
