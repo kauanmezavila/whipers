@@ -10,6 +10,7 @@ typedef struct
     Vector2 velocity;
     float verticalVelocity;
     bool grounded;
+    bool sprinting;
 } Player;
 
 void PlayerInit(Player *player);

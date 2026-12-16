@@ -26,6 +26,7 @@ void PlayerInit(Player *player)
     player->velocity = (Vector2){0};
     player->verticalVelocity = 0.0f;
     player->grounded = true;
+    player->sprinting = false;
 }
 
 void PlayerUpdate(Player *player)
@@ -53,7 +54,9 @@ void PlayerUpdate(Player *player)
         input = Vector2Normalize(input);
 
     float targetSpeed = player->speed;
-    if (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT))
+    player->sprinting = Vector2LengthSqr(input) > 0.0f &&
+                        (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT));
+    if (player->sprinting)
         targetSpeed *= SPRINT_MULTIPLIER;
 
     Vector2 desiredVelocity = {

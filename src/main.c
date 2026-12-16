@@ -51,40 +51,65 @@ static void DrawSky(Shader shader, CloudUniforms uniforms,
                    (Vector2){0, 0}, 0.0f, WHITE);
     EndShaderMode();
     EndTextureMode();
-
-    DrawTexturePro(target.texture,
-                   (Rectangle){0, 0, (float)target.texture.width,
-                               -(float)target.texture.height},
-                   (Rectangle){0, 0, (float)GetScreenWidth(),
-                               (float)GetScreenHeight()},
-                   (Vector2){0, 0}, 0.0f, WHITE);
 }
 
 int main(void)
 {
-    // Anti aliasing :)
-    SetConfigFlags(FLAG_MSAA_4X_HINT);
     InitWindow(1280, 720, "Whispers");
     SetTargetFPS(60);
 
-    Shader shader = LoadShader("assets/shaders/cloud.vs", "assets/shaders/cloud.fs");
+    Shader cloudShader = LoadShader("assets/shaders/cloud.vs", "assets/shaders/cloud.fs");
+    Shader deathShader = {0};
+    Shader dashShader = LoadShader(0, "assets/shaders/dash.fs");
+    Shader plainShader = LoadShader(0, "assets/shaders/plain.fs");
+    int deathTimeLocation = -1;
+    int dashTimeLocation = -1;
+    int dashProgressLocation = -1;
+    int dashDirectionLocation = -1;
+    int plainTimeLocation = -1;
+    int plainProgressLocation = -1;
+    int plainDirectionLocation = -1;
+    if (dashShader.id > 0)
+    {
+        dashTimeLocation = GetShaderLocation(dashShader, "time");
+        dashProgressLocation = GetShaderLocation(dashShader, "dashProgress");
+        dashDirectionLocation = GetShaderLocation(dashShader, "dashDirection");
+    }
+    else
+    {
+        TraceLog(LOG_WARNING, "Dash shader failed to load; dash will work without its visual effect.");
+    }
+    if (plainShader.id > 0)
+    {
+        plainTimeLocation = GetShaderLocation(plainShader, "time");
+        plainProgressLocation = GetShaderLocation(plainShader, "dashProgress");
+        plainDirectionLocation = GetShaderLocation(plainShader, "dashDirection");
+    }
+    else
+    {
+        TraceLog(LOG_WARNING, "Plain camera shader failed to load.");
+    }
     CloudUniforms uniforms = {
-        GetShaderLocation(shader, "time"),
-        GetShaderLocation(shader, "cameraPosition"),
-        GetShaderLocation(shader, "cameraForward"),
-        GetShaderLocation(shader, "cameraRight"),
-        GetShaderLocation(shader, "cameraUp"),
-        GetShaderLocation(shader, "cameraFov"),
-        GetShaderLocation(shader, "aspectRatio"),
-        GetShaderLocation(shader, "cloudBaseY"),
-        GetShaderLocation(shader, "cloudTopY")};
+        GetShaderLocation(cloudShader, "time"),
+        GetShaderLocation(cloudShader, "cameraPosition"),
+        GetShaderLocation(cloudShader, "cameraForward"),
+        GetShaderLocation(cloudShader, "cameraRight"),
+        GetShaderLocation(cloudShader, "cameraUp"),
+        GetShaderLocation(cloudShader, "cameraFov"),
+        GetShaderLocation(cloudShader, "aspectRatio"),
+        GetShaderLocation(cloudShader, "cloudBaseY"),
+        GetShaderLocation(cloudShader, "cloudTopY")};
 
-    Image whiteImg = GenImageColor(1, 1, WHITE);
-    Texture2D whiteTex = LoadTextureFromImage(whiteImg);
-    UnloadImage(whiteImg);
+    Image whiteImage = GenImageColor(1, 1, WHITE);
+    Texture2D whiteTexture = LoadTextureFromImage(whiteImage);
+    UnloadImage(whiteImage);
     RenderTexture2D skyTarget = LoadRenderTexture(
         GetScreenWidth() / 4, GetScreenHeight() / 4);
     SetTextureFilter(skyTarget.texture, TEXTURE_FILTER_BILINEAR);
+    RenderTexture2D gameTarget = LoadRenderTexture(
+        GetScreenWidth(), GetScreenHeight());
+    RenderTexture2D cameraTarget = LoadRenderTexture(
+        GetScreenWidth(), GetScreenHeight());
 
     Player player;
     PlayerInit(&player);
@@ -94,38 +119,67 @@ int main(void)
     WeaponInit(&weapon, player.camera);
     EnemySystem enemies;
     EnemySystemInit(&enemies, player.camera.position);
+
     InitAudioDevice();
     Sound pistolShot = LoadSound("assets/audio/gun-shot.mp3");
     Sound pistolReload = LoadSound("assets/audio/gun-reload.mp3");
+    Music musicAmbient = LoadMusicStream("assets/audio/ambient.mp3");
+    Music musicDeath = LoadMusicStream("assets/audio/death.mp3");
+    PlayMusicStream(musicAmbient);
+    PlayMusicStream(musicDeath);
     DisableCursor();
 
     Mesh sunMesh = GenMeshSphere(9.0f, 16, 16);
     Model sunModel = LoadModelFromMesh(sunMesh);
 
+    bool playerDead = false;
+    double playerDeathTime = 0.0;
+
     while (!WindowShouldClose())
     {
-        PlayerUpdate(&player);
-        WorldUpdate(player.camera.position);
-        WeaponUpdate(&weapon, player.camera);
-        EnemySystemUpdate(&enemies, &player, weapon.shotThisFrame);
-
-        if (weapon.shotThisFrame)
+        if (!playerDead)
         {
+            UpdateMusicStream(musicAmbient);
+            PlayerUpdate(&player);
+            WorldUpdate(player.camera.position);
+            WeaponUpdate(&weapon, player.camera);
+            EnemySystemUpdate(&enemies, &player, weapon.shotThisFrame);
+
+            if (weapon.shotThisFrame)
+            {
+                for (int i = 0; i < EnemySystemCapacity(); i++)
+                {
+                    Vector3 hitPoint;
+                    if (WeaponHitsBox(&weapon, EnemyGetBounds(&enemies, i), &hitPoint))
+                        EnemyApplyDamage(&enemies, i, WeaponGetDamage(&weapon));
+                }
+                PlaySound(pistolShot);
+            }
+
+            if (weapon.reloadTrigger)
+            {
+                PlaySound(pistolReload);
+                weapon.reloadTrigger = false;
+            }
+
             for (int i = 0; i < EnemySystemCapacity(); i++)
             {
-                Vector3 hitPoint;
-                if (WeaponHitsBox(&weapon, EnemyGetBounds(&enemies, i), &hitPoint))
-                    EnemyApplyDamage(&enemies, i, WeaponGetDamage(&weapon));
+                if (!EnemyIsActive(&enemies, i))
+                    continue;
+
+                unsigned int events = EnemyConsumeEvents(&enemies, i);
+                if (events & ENEMY_EVENT_ATTACK_READY)
+                {
+                    playerDead = true;
+                    playerDeathTime = GetTime();
+                    deathShader = LoadShader(0, "assets/shaders/death.fs");
+                    if (deathShader.id == 0)
+                        TraceLog(LOG_WARNING, "Death shader failed to load; showing the scene without its filter.");
+                    else
+                        deathTimeLocation = GetShaderLocation(deathShader, "time");
+                    break;
+                }
             }
-        }
-
-        if (weapon.shotThisFrame)
-            PlaySound(pistolShot);
-
-        if (weapon.reloadTrigger)
-        {
-            PlaySound(pistolReload);
-            weapon.reloadTrigger = false;
         }
 
         Vector3 sunPosition = {
@@ -134,13 +188,17 @@ int main(void)
             player.camera.position.z - 120.0f};
 
         BeginDrawing();
+        DrawSky(cloudShader, uniforms, skyTarget, whiteTexture, player.camera);
+        BlurRenderItem(player.camera, sunModel, sunPosition, 1.0f);
+
+        BeginTextureMode(gameTarget);
         ClearBackground(BLACK);
-
-        DrawSky(shader, uniforms, skyTarget, whiteTex, player.camera);
-
-        BlurRenderItem(player.camera,
-                       sunModel,
-                       sunPosition, 1);
+        DrawTexturePro(skyTarget.texture,
+                       (Rectangle){0, 0, (float)skyTarget.texture.width,
+                                   -(float)skyTarget.texture.height},
+                       (Rectangle){0, 0, (float)gameTarget.texture.width,
+                                   (float)gameTarget.texture.height},
+                       (Vector2){0, 0}, 0.0f, WHITE);
 
         BeginMode3D(player.camera);
         WorldDraw();
@@ -150,25 +208,112 @@ int main(void)
 
         BlurDraw();
         WeaponDrawHUD(&weapon);
-
         DrawRectangleRounded((Rectangle){16, 16, 465, 58}, 0.25f, 8,
                              (Color){25, 38, 42, 175});
         DrawText("WHISPERS", 30, 23, 20, (Color){238, 231, 206, 255});
-        DrawText("WASD andar  SHIFT correr  ESPACO pular  M1 atirar  R recarregar",
+        DrawText("WASD andar  SHIFT dash  ESPACO pular  M1 atirar  R recarregar",
                  30, 49, 10, (Color){220, 226, 219, 255});
         DrawFPS(GetScreenWidth() - 82, 20);
         DrawCircle(GetScreenWidth() / 2, GetScreenHeight() / 2,
                    2.0f, (Color){245, 242, 224, 190});
+        EndTextureMode();
 
+        Rectangle gameSource = {0, 0, (float)gameTarget.texture.width,
+                                -(float)gameTarget.texture.height};
+        Texture2D cameraTexture = gameTarget.texture;
+        if (plainShader.id > 0)
+        {
+            float plainTime = (float)GetTime();
+            float plainProgress = 0.07f;
+            Vector2 plainDirection = {1.0f, 0.0f};
+            if (plainTimeLocation >= 0)
+                SetShaderValue(plainShader, plainTimeLocation, &plainTime,
+                               SHADER_UNIFORM_FLOAT);
+            if (plainProgressLocation >= 0)
+                SetShaderValue(plainShader, plainProgressLocation, &plainProgress,
+                               SHADER_UNIFORM_FLOAT);
+            if (plainDirectionLocation >= 0)
+                SetShaderValue(plainShader, plainDirectionLocation, &plainDirection,
+                               SHADER_UNIFORM_VEC2);
+
+            BeginTextureMode(cameraTarget);
+            ClearBackground(BLACK);
+            BeginShaderMode(plainShader);
+            DrawTextureRec(gameTarget.texture, gameSource, (Vector2){0, 0}, WHITE);
+            EndShaderMode();
+            EndTextureMode();
+            cameraTexture = cameraTarget.texture;
+        }
+
+        ClearBackground(BLACK);
+        Rectangle cameraSource = {0, 0, (float)cameraTexture.width,
+                                  -(float)cameraTexture.height};
+        if (playerDead && deathShader.id > 0)
+        {
+            UpdateMusicStream(musicDeath);
+            float deathElapsed = (float)(GetTime() - playerDeathTime);
+            if (deathTimeLocation >= 0)
+                SetShaderValue(deathShader, deathTimeLocation,
+                               &deathElapsed, SHADER_UNIFORM_FLOAT);
+            BeginShaderMode(deathShader);
+            DrawTextureRec(cameraTexture, cameraSource, (Vector2){0, 0}, WHITE);
+            EndShaderMode();
+        }
+        else if (!playerDead && player.sprinting && dashShader.id > 0)
+        {
+            Vector3 forward = Vector3Normalize(
+                Vector3Subtract(player.camera.target, player.camera.position));
+            Vector3 right = Vector3Normalize(
+                Vector3CrossProduct(forward, player.camera.up));
+            Vector3 screenUp = Vector3Normalize(
+                Vector3CrossProduct(right, forward));
+            Vector3 dashWorld = {player.velocity.x, 0.0f,
+                                 player.velocity.y};
+            Vector2 dashDirection = {
+                Vector3DotProduct(dashWorld, right),
+                -Vector3DotProduct(dashWorld, screenUp)};
+            dashDirection = Vector2Normalize(dashDirection);
+            float dashTime = (float)GetTime();
+            float dashProgress = 0.5f + 0.25f * sinf(dashTime * 8.0f);
+            SetShaderValue(dashShader, dashTimeLocation, &dashTime,
+                           SHADER_UNIFORM_FLOAT);
+            SetShaderValue(dashShader, dashProgressLocation, &dashProgress,
+                           SHADER_UNIFORM_FLOAT);
+            SetShaderValue(dashShader, dashDirectionLocation, &dashDirection,
+                           SHADER_UNIFORM_VEC2);
+            BeginShaderMode(dashShader);
+            DrawTextureRec(cameraTexture, cameraSource, (Vector2){0, 0}, WHITE);
+            EndShaderMode();
+        }
+        else
+        {
+            DrawTextureRec(cameraTexture, cameraSource, (Vector2){0, 0}, WHITE);
+        }
         EndDrawing();
+
+        if (playerDead && GetTime() - playerDeathTime >= 5.0)
+            break;
     }
 
     EnableCursor();
     BlurUnload();
-    UnloadTexture(whiteTex);
+    UnloadTexture(whiteTexture);
     UnloadRenderTexture(skyTarget);
-    UnloadShader(shader);
+    UnloadRenderTexture(gameTarget);
+    UnloadRenderTexture(cameraTarget);
+    if (deathShader.id > 0)
+        UnloadShader(deathShader);
+    if (dashShader.id > 0)
+        UnloadShader(dashShader);
+    if (plainShader.id > 0)
+        UnloadShader(plainShader);
+    if (cloudShader.id > 0)
+        UnloadShader(cloudShader);
+    UnloadModel(sunModel);
     UnloadSound(pistolShot);
+    UnloadSound(pistolReload);
+    UnloadMusicStream(musicAmbient);
+    UnloadMusicStream(musicDeath);
     CloseAudioDevice();
     WeaponUnload(&weapon);
     EnemySystemUnload(&enemies);

@@ -7,8 +7,8 @@
 #include <stddef.h>
 
 #define CHUNK_SIZE 16
-#define HEIGHTMAP_CHUNK_SPAN 100.0f
-#define HEIGHTMAP_HEIGHT_SCALE 70.0f
+#define HEIGHTMAP_CHUNK_SPAN 500.0f
+#define HEIGHTMAP_HEIGHT_SCALE 120.0f
 
 #define VIEW_RADIUS 16
 #define GRID_SIZE (VIEW_RADIUS * 2 + 1)
@@ -432,7 +432,7 @@ static bool CreateChunk(int chunkX, int chunkZ)
 
     TraceLog(
         LOG_INFO,
-        "Chunk criado: %d, %d",
+        "Chunk created: %d, %d",
         chunkX,
         chunkZ);
 

@@ -7,9 +7,9 @@
 
 #define ENEMY_MODEL_PATH "assets/enemies/enemy-animated.glb"
 #define INITIAL_ENEMY_COUNT 3
-#define ENEMY_SIGHT_RANGE 55.0f
-#define ENEMY_SHOT_HEARING_RANGE 120.0f
-#define ENEMY_ATTACK_RANGE 1.8f
+#define ENEMY_SIGHT_RANGE 100.0f
+#define ENEMY_SHOT_HEARING_RANGE 500.0f
+#define ENEMY_ATTACK_RANGE 2.8f
 #define ENEMY_MODEL_SCALE 1.0f
 #define ENEMY_MODEL_YAW_OFFSET_DEG 0
 #define ENEMY_MAX_SLOPE 1.15f
@@ -255,11 +255,11 @@ static void UpdateEnemyMovement(EnemySystem *system, Enemy *enemy,
     if (enemy->state == ENEMY_STATE_CHASE)
     {
         destination = playerPosition;
-        moveSpeed = 3.2f;
+        moveSpeed = 20.2f;
     }
     else if (enemy->state == ENEMY_STATE_INVESTIGATE)
     {
-        moveSpeed = 2.2f;
+        moveSpeed = 3.2f;
     }
     else if (enemy->state == ENEMY_STATE_ATTACK)
     {
@@ -284,7 +284,7 @@ static void UpdateEnemyMovement(EnemySystem *system, Enemy *enemy,
         toTarget = (Vector3){destination.x - enemy->position.x, 0.0f,
                              destination.z - enemy->position.z};
         targetDistance = Vector3Length(toTarget);
-        moveSpeed = 1.5f;
+        moveSpeed = 10.5f;
     }
 
     Vector3 desiredVelocity = {0};
