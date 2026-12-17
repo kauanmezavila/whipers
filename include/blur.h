@@ -13,7 +13,7 @@ void BlurRenderItem(
     float scale
 );
 
-void BlurDraw(void);
+void BlurDraw(int destinationWidth, int destinationHeight);
 
 void BlurUnload(void);
 

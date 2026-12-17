@@ -33,7 +33,7 @@ typedef struct Weapon
 void WeaponInit(Weapon *weapon, Camera3D camera);
 void WeaponUpdate(Weapon *weapon, Camera3D camera);
 void WeaponDrawWorld(const Weapon *weapon);
-void WeaponDrawHUD(const Weapon *weapon);
+void WeaponDrawHUD(const Weapon *weapon, int viewportWidth, int viewportHeight);
 void WeaponUnload(Weapon *weapon);
 
 bool WeaponHitsBox(const Weapon *weapon, BoundingBox target, Vector3 *hitPoint);

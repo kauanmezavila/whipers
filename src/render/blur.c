@@ -154,9 +154,9 @@ void BlurRenderItem(
         1.0f);
 }
 
-void BlurDraw(void)
+void BlurDraw(int destinationWidth, int destinationHeight)
 {
-    if (!blurReady)
+    if (!blurReady || destinationWidth <= 0 || destinationHeight <= 0)
         return;
 
     DrawTexturePro(
@@ -169,8 +169,8 @@ void BlurDraw(void)
 
         (Rectangle){
             0, 0,
-            (float)GetScreenWidth(),
-            (float)GetScreenHeight()},
+            (float)destinationWidth,
+            (float)destinationHeight},
 
         (Vector2){0, 0},
         0.0f,

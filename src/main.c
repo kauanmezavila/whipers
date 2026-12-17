@@ -137,6 +137,9 @@ int main(void)
 
     while (!WindowShouldClose())
     {
+        if (IsKeyPressed(KEY_F11))
+            ToggleFullscreen();
+
         if (!playerDead)
         {
             UpdateMusicStream(musicAmbient);
@@ -206,15 +209,16 @@ int main(void)
         WeaponDrawWorld(&weapon);
         EndMode3D();
 
-        BlurDraw();
-        WeaponDrawHUD(&weapon);
+        BlurDraw(gameTarget.texture.width, gameTarget.texture.height);
+        WeaponDrawHUD(&weapon, gameTarget.texture.width,
+                      gameTarget.texture.height);
         DrawRectangleRounded((Rectangle){16, 16, 465, 58}, 0.25f, 8,
                              (Color){25, 38, 42, 175});
         DrawText("WHISPERS", 30, 23, 20, (Color){238, 231, 206, 255});
-        DrawText("WASD andar  SHIFT dash  ESPACO pular  M1 atirar  R recarregar",
+        DrawText("WASD andar  SHIFT dash  ESPACO pular  M1 atirar  R recarregar  F11 tela cheia",
                  30, 49, 10, (Color){220, 226, 219, 255});
-        DrawFPS(GetScreenWidth() - 82, 20);
-        DrawCircle(GetScreenWidth() / 2, GetScreenHeight() / 2,
+        DrawFPS(gameTarget.texture.width - 82, 20);
+        DrawCircle(gameTarget.texture.width / 2, gameTarget.texture.height / 2,
                    2.0f, (Color){245, 242, 224, 190});
         EndTextureMode();
 
@@ -256,7 +260,10 @@ int main(void)
                 SetShaderValue(deathShader, deathTimeLocation,
                                &deathElapsed, SHADER_UNIFORM_FLOAT);
             BeginShaderMode(deathShader);
-            DrawTextureRec(cameraTexture, cameraSource, (Vector2){0, 0}, WHITE);
+            DrawTexturePro(cameraTexture, cameraSource,
+                           (Rectangle){0, 0, (float)GetScreenWidth(),
+                                       (float)GetScreenHeight()},
+                           (Vector2){0, 0}, 0.0f, WHITE);
             EndShaderMode();
         }
         else if (!playerDead && player.sprinting && dashShader.id > 0)
@@ -282,12 +289,18 @@ int main(void)
             SetShaderValue(dashShader, dashDirectionLocation, &dashDirection,
                            SHADER_UNIFORM_VEC2);
             BeginShaderMode(dashShader);
-            DrawTextureRec(cameraTexture, cameraSource, (Vector2){0, 0}, WHITE);
+            DrawTexturePro(cameraTexture, cameraSource,
+                           (Rectangle){0, 0, (float)GetScreenWidth(),
+                                       (float)GetScreenHeight()},
+                           (Vector2){0, 0}, 0.0f, WHITE);
             EndShaderMode();
         }
         else
         {
-            DrawTextureRec(cameraTexture, cameraSource, (Vector2){0, 0}, WHITE);
+            DrawTexturePro(cameraTexture, cameraSource,
+                           (Rectangle){0, 0, (float)GetScreenWidth(),
+                                       (float)GetScreenHeight()},
+                           (Vector2){0, 0}, 0.0f, WHITE);
         }
         EndDrawing();
 

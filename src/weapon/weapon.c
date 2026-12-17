@@ -114,10 +114,10 @@ void WeaponDrawWorld(const Weapon *weapon)
         DrawSphere(weapon->tracerEnd, 0.07f, (Color){255, 170, 70, 255});
 }
 
-void WeaponDrawHUD(const Weapon *weapon)
+void WeaponDrawHUD(const Weapon *weapon, int viewportWidth, int viewportHeight)
 {
-    int screenWidth = GetScreenWidth();
-    int screenHeight = GetScreenHeight();
+    int screenWidth = viewportWidth;
+    int screenHeight = viewportHeight;
 
     const Texture2D *sprite = weapon->spriteLoaded ? &weapon->sprite : NULL;
     if (weapon->shotSpriteLoaded && GetTime() < weapon->tracerEndTime)
