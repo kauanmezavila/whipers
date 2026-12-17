@@ -7,8 +7,8 @@
 
 #define WEAPON_SPRITE_PATH "assets/weapons/pistol.png"
 #define WEAPON_SHOT_SPRITE_PATH "assets/weapons/pistol-shot.png"
-#define PISTOL_MAGAZINE 12
-#define PISTOL_RESERVE 48
+#define PISTOL_MAGAZINE 15
+#define PISTOL_RESERVE 300
 #define PISTOL_DAMAGE 34.0f
 #define PISTOL_RANGE 100.0f
 #define PISTOL_FIRE_INTERVAL 0.22f

@@ -135,6 +135,8 @@ int main(void)
     bool playerDead = false;
     double playerDeathTime = 0.0;
 
+    int enemyCounter = 0;
+
     while (!WindowShouldClose())
     {
         if (IsKeyPressed(KEY_F11))
@@ -167,12 +169,17 @@ int main(void)
 
             for (int i = 0; i < EnemySystemCapacity(); i++)
             {
-                if (!EnemyIsActive(&enemies, i))
-                    continue;
-
                 unsigned int events = EnemyConsumeEvents(&enemies, i);
+                if (events & ENEMY_EVENT_DIED)
+                {
+                    enemyCounter++;
+                    TraceLog(LOG_INFO, "Enemie %d died.", i);
+                }
+
                 if (events & ENEMY_EVENT_ATTACK_READY)
                 {
+                    if (!EnemyIsActive(&enemies, i))
+                        continue;
                     playerDead = true;
                     playerDeathTime = GetTime();
                     deathShader = LoadShader(0, "assets/shaders/death.fs");
@@ -214,9 +221,9 @@ int main(void)
                       gameTarget.texture.height);
         DrawRectangleRounded((Rectangle){16, 16, 465, 58}, 0.25f, 8,
                              (Color){25, 38, 42, 175});
-        DrawText("WHISPERS", 30, 23, 20, (Color){238, 231, 206, 255});
-        DrawText("WASD andar  SHIFT dash  ESPACO pular  M1 atirar  R recarregar  F11 tela cheia",
-                 30, 49, 10, (Color){220, 226, 219, 255});
+        DrawText("- Don't miss any of them", 30, 23, 20, (Color){238, 231, 206, 255});
+        DrawText(TextFormat("%02i / 200", enemyCounter),
+                 30, 49, 15, (Color){220, 226, 219, 255});
         DrawFPS(gameTarget.texture.width - 82, 20);
         DrawCircle(gameTarget.texture.width / 2, gameTarget.texture.height / 2,
                    2.0f, (Color){245, 242, 224, 190});
