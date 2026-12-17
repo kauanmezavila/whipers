@@ -15,6 +15,8 @@ add_executable(whispers
     src/player/player.c
     src/world/world.c
     src/render/blur.c
+    src/render/ascension.c
+    src/ui/dialogue.c
     src/weapon/weapon.c
     src/enemy/enemy.c
 )

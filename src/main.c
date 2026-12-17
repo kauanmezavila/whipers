@@ -5,6 +5,12 @@
 #include "blur.h"
 #include "weapon.h"
 #include "enemy.h"
+#include "ascension.h"
+#include "dialogue.h"
+
+#include <math.h>
+
+#define GAME_TICK_RATE 60.0f
 
 typedef struct
 {
@@ -53,6 +59,75 @@ static void DrawSky(Shader shader, CloudUniforms uniforms,
     EndTextureMode();
 }
 
+static Texture2D ApplyPlainShader(Shader shader, RenderTexture2D target,
+                                  Texture2D source, int timeLocation,
+                                  int progressLocation, int directionLocation)
+{
+    if (shader.id <= 0 || !IsRenderTextureValid(target))
+        return source;
+
+    float time = (float)GetTime();
+    float progress = 0.07f;
+    Vector2 direction = {1.0f, 0.0f};
+    if (timeLocation >= 0)
+        SetShaderValue(shader, timeLocation, &time, SHADER_UNIFORM_FLOAT);
+    if (progressLocation >= 0)
+        SetShaderValue(shader, progressLocation, &progress, SHADER_UNIFORM_FLOAT);
+    if (directionLocation >= 0)
+        SetShaderValue(shader, directionLocation, &direction, SHADER_UNIFORM_VEC2);
+
+    Rectangle sourceRect = {0, 0, (float)source.width, -(float)source.height};
+    BeginTextureMode(target);
+    ClearBackground(BLACK);
+    BeginShaderMode(shader);
+    DrawTextureRec(source, sourceRect, (Vector2){0, 0}, WHITE);
+    EndShaderMode();
+    EndTextureMode();
+    return target.texture;
+}
+
+static void TurnCameraToward(Camera3D *camera, Vector3 target, float deltaTime)
+{
+    Vector3 currentForward = Vector3Normalize(
+        Vector3Subtract(camera->target, camera->position));
+    Vector3 desiredForward = Vector3Normalize(
+        Vector3Subtract(target, camera->position));
+    float focusDistance = fmaxf(1.0f,
+                                Vector3Distance(camera->position, camera->target));
+    float blend = 1.0f - expf(-0.8f * deltaTime);
+    Vector3 forward = Vector3Normalize(
+        Vector3Lerp(currentForward, desiredForward, blend));
+    camera->target = Vector3Add(camera->position,
+                                Vector3Scale(forward, focusDistance));
+}
+
+static void DrawAscensionEnding(const Ascension *ascension,
+                                int viewportWidth, int viewportHeight)
+{
+    static const char *lines[] = {
+        "The end?",
+        "No. Never",
+        "Your next oponnent, is...",
+        "YOU"};
+    static const float cutTimes[] = {0.0f, 2.5f, 5.0f, 7.0f};
+    float elapsed = ascension->endingElapsed;
+    int lineIndex = 0;
+    for (int i = 1; i < 4; i++)
+        if (elapsed >= cutTimes[i])
+            lineIndex = i;
+
+    if (elapsed < cutTimes[0])
+        return;
+
+    int fontSize = (lineIndex == 3) ? 52 : 28;
+    const char *line = lines[lineIndex];
+    int x = (viewportWidth - MeasureText(line, fontSize)) / 2;
+    int y = (viewportHeight - fontSize) / 2;
+    Color color = (lineIndex == 3) ? (Color){235, 35, 45, 255}
+                                   : (Color){238, 231, 206, 255};
+    DrawText(line, x, y, fontSize, color);
+}
+
 int main(void)
 {
     InitWindow(1280, 720, "Whispers");
@@ -62,6 +137,8 @@ int main(void)
     Shader deathShader = {0};
     Shader dashShader = LoadShader(0, "assets/shaders/dash.fs");
     Shader plainShader = LoadShader(0, "assets/shaders/plain.fs");
+    Ascension ascension;
+    InitAscension(&ascension);
     int deathTimeLocation = -1;
     int dashTimeLocation = -1;
     int dashProgressLocation = -1;
@@ -114,11 +191,13 @@ int main(void)
     Player player;
     PlayerInit(&player);
     WorldInit();
+    float menuGround = WorldGetHeight(0.0f, 0.0f);
+    player.camera.position = (Vector3){0.0f, menuGround + 23.0f, 42.0f};
+    player.camera.target = (Vector3){0.0f, menuGround + 3.0f, 0.0f};
     BlurInit();
-    Weapon weapon;
-    WeaponInit(&weapon, player.camera);
-    EnemySystem enemies;
-    EnemySystemInit(&enemies, player.camera.position);
+    Weapon weapon = {0};
+    EnemySystem enemies = {0};
+    bool systemsReady = false;
 
     InitAudioDevice();
     Sound pistolShot = LoadSound("assets/audio/gun-shot.mp3");
@@ -126,29 +205,92 @@ int main(void)
     Music musicAmbient = LoadMusicStream("assets/audio/ambient.mp3");
     Music musicDeath = LoadMusicStream("assets/audio/death.mp3");
     PlayMusicStream(musicAmbient);
-    PlayMusicStream(musicDeath);
-    DisableCursor();
+    EnableCursor();
 
     Mesh sunMesh = GenMeshSphere(9.0f, 16, 16);
     Model sunModel = LoadModelFromMesh(sunMesh);
 
     bool playerDead = false;
     double playerDeathTime = 0.0;
+    bool showMenu = true;
+    bool running = true;
 
     int enemyCounter = 0;
 
-    while (!WindowShouldClose())
+    int tick = 0;
+    float tickAccumulator = 0.0f;
+    while (running && !WindowShouldClose())
     {
         if (IsKeyPressed(KEY_F11))
             ToggleFullscreen();
 
-        if (!playerDead)
-        {
+        if (playerDead)
+            UpdateMusicStream(musicDeath);
+        else
             UpdateMusicStream(musicAmbient);
+
+        if (showMenu)
+        {
+            WorldUpdate(player.camera.position);
+            Vector2 mouse = GetMousePosition();
+            mouse.x *= (float)gameTarget.texture.width / GetScreenWidth();
+            mouse.y *= (float)gameTarget.texture.height / GetScreenHeight();
+            float buttonWidth = 280.0f;
+            float buttonHeight = 66.0f;
+            float buttonX = (gameTarget.texture.width - buttonWidth) * 0.5f;
+            float firstButtonY = gameTarget.texture.height * 0.52f;
+            Rectangle playButton = {buttonX, firstButtonY,
+                                    buttonWidth, buttonHeight};
+            Rectangle quitButton = {buttonX, firstButtonY + 84.0f,
+                                    buttonWidth, buttonHeight};
+
+            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
+                CheckCollisionPointRec(mouse, quitButton))
+            {
+                running = false;
+                break;
+            }
+            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
+                CheckCollisionPointRec(mouse, playButton))
+            {
+                showMenu = false;
+                tick = 0;
+                tickAccumulator = 0.0f;
+                DisableCursor();
+                Vector3 forward = Vector3Normalize(
+                    Vector3Subtract(player.camera.target, player.camera.position));
+                float spawnX = 0.0f;
+                float spawnZ = 6.0f;
+                player.camera.position = (Vector3){
+                    spawnX, WorldGetHeight(spawnX, spawnZ) + 46.0f, spawnZ};
+                player.camera.target = Vector3Add(player.camera.position,
+                                                  Vector3Scale(forward, 4.0f));
+                player.velocity = (Vector2){0};
+                player.verticalVelocity = 0.0f;
+                player.grounded = false;
+                WeaponInit(&weapon, player.camera);
+                EnemySystemInit(&enemies, player.camera.position);
+                systemsReady = true;
+                WorldUpdate(player.camera.position);
+            }
+        }
+
+        if (!showMenu && !playerDead && !ascension.active && !ascension.completed)
+        {
+            tickAccumulator += GetFrameTime();
+            const float tickInterval = 1.0f / GAME_TICK_RATE;
+            while (tickAccumulator >= tickInterval)
+            {
+                tickAccumulator -= tickInterval;
+                tick++;
+            }
             PlayerUpdate(&player);
             WorldUpdate(player.camera.position);
             WeaponUpdate(&weapon, player.camera);
             EnemySystemUpdate(&enemies, &player, weapon.shotThisFrame);
+
+            if (tick == 2000)
+                say("What it this place?");
 
             if (weapon.shotThisFrame)
             {
@@ -164,6 +306,7 @@ int main(void)
             if (weapon.reloadTrigger)
             {
                 PlaySound(pistolReload);
+                say("Damn, this gun needs a bigger magazine...");
                 weapon.reloadTrigger = false;
             }
 
@@ -182,6 +325,8 @@ int main(void)
                         continue;
                     playerDead = true;
                     playerDeathTime = GetTime();
+                    StopMusicStream(musicAmbient);
+                    PlayMusicStream(musicDeath);
                     deathShader = LoadShader(0, "assets/shaders/death.fs");
                     if (deathShader.id == 0)
                         TraceLog(LOG_WARNING, "Death shader failed to load; showing the scene without its filter.");
@@ -190,12 +335,118 @@ int main(void)
                     break;
                 }
             }
+
+            if (!playerDead && enemyCounter >= 20)
+            {
+                Vector3 ascensionSunPosition = {
+                    player.camera.position.x + 72.0f,
+                    player.camera.position.y + 48.0f,
+                    player.camera.position.z - 120.0f};
+                StartAscension(&ascension, player.camera.position,
+                               ascensionSunPosition);
+            }
         }
 
-        Vector3 sunPosition = {
-            player.camera.position.x + 72.0f,
-            player.camera.position.y + 48.0f,
-            player.camera.position.z - 120.0f};
+        if (ascension.active || ascension.completed)
+            UpdateAscension(&ascension, GetFrameTime());
+
+        // Death holds its effect for five seconds; the ending holds its final
+        // card for three seconds before returning to a fresh title menu.
+        bool returnToMenu = (playerDead && GetTime() - playerDeathTime >= 5.0) ||
+                            (ascension.completed && ascension.endingElapsed >= 10.0f);
+        if (returnToMenu)
+        {
+            if (systemsReady)
+            {
+                WeaponUnload(&weapon);
+                EnemySystemUnload(&enemies);
+                systemsReady = false;
+            }
+
+            if (deathShader.id > 0)
+            {
+                UnloadShader(deathShader);
+                deathShader = (Shader){0};
+                deathTimeLocation = -1;
+            }
+
+            StopMusicStream(musicDeath);
+            PlayMusicStream(musicAmbient);
+            playerDead = false;
+            playerDeathTime = 0.0;
+            showMenu = true;
+            enemyCounter = 0;
+            tick = 0;
+            tickAccumulator = 0.0f;
+
+            // Keep the loaded ascension shader, but clear this run's state.
+            ascension.active = false;
+            ascension.completed = false;
+            ascension.elapsed = 0.0f;
+            ascension.endingElapsed = 0.0f;
+            ascension.flightStart = (Vector3){0};
+            ascension.flightDestination = (Vector3){0};
+            ascension.sunPosition = (Vector3){0};
+
+            PlayerInit(&player);
+            menuGround = WorldGetHeight(0.0f, 0.0f);
+            player.camera.position = (Vector3){0.0f, menuGround + 23.0f, 42.0f};
+            player.camera.target = (Vector3){0.0f, menuGround + 3.0f, 0.0f};
+            WorldUpdate(player.camera.position);
+            EnableCursor();
+        }
+
+        if (ascension.active || ascension.completed)
+        {
+            float progress = ascension.elapsed / ASCENSION_DURATION;
+            float easedProgress = progress * progress * (3.0f - 2.0f * progress);
+            Vector3 oldPosition = player.camera.position;
+            player.camera.position = Vector3Lerp(ascension.flightStart,
+                                                 ascension.flightDestination,
+                                                 easedProgress);
+            player.camera.target = Vector3Add(
+                player.camera.target,
+                Vector3Subtract(player.camera.position, oldPosition));
+            if (ascension.active)
+                WorldUpdate(player.camera.position);
+        }
+
+        Vector3 sunPosition = (ascension.active || ascension.completed)
+                                  ? ascension.sunPosition
+                              : showMenu
+                                  ? (Vector3){player.camera.position.x + 24.0f,
+                                              player.camera.position.y + 8.0f,
+                                              player.camera.position.z - 48.0f}
+                                  : (Vector3){player.camera.position.x + 72.0f,
+                                              player.camera.position.y + 48.0f,
+                                              player.camera.position.z - 120.0f};
+        if (!playerDead && (ascension.active || ascension.completed))
+            TurnCameraToward(&player.camera, sunPosition, GetFrameTime());
+
+        if (ascension.completed)
+        {
+            BeginDrawing();
+            BeginTextureMode(gameTarget);
+            ClearBackground(BLACK);
+            DrawAscensionEnding(&ascension, gameTarget.texture.width,
+                                gameTarget.texture.height);
+            EndTextureMode();
+
+            Texture2D endingTexture = ApplyPlainShader(
+                plainShader, cameraTarget, gameTarget.texture,
+                plainTimeLocation, plainProgressLocation,
+                plainDirectionLocation);
+            ClearBackground(BLACK);
+            DrawTexturePro(endingTexture,
+                           (Rectangle){0, 0, (float)endingTexture.width,
+                                       -(float)endingTexture.height},
+                           (Rectangle){0, 0, (float)GetScreenWidth(),
+                                       (float)GetScreenHeight()},
+                           (Vector2){0, 0}, 0.0f, WHITE);
+            DrawSay();
+            EndDrawing();
+            continue;
+        }
 
         BeginDrawing();
         DrawSky(cloudShader, uniforms, skyTarget, whiteTexture, player.camera);
@@ -212,56 +463,80 @@ int main(void)
 
         BeginMode3D(player.camera);
         WorldDraw();
-        EnemySystemDraw(&enemies);
-        WeaponDrawWorld(&weapon);
+        if (!showMenu)
+        {
+            EnemySystemDraw(&enemies);
+            WeaponDrawWorld(&weapon);
+        }
         EndMode3D();
 
         BlurDraw(gameTarget.texture.width, gameTarget.texture.height);
-        WeaponDrawHUD(&weapon, gameTarget.texture.width,
-                      gameTarget.texture.height);
-        DrawRectangleRounded((Rectangle){16, 16, 465, 58}, 0.25f, 8,
-                             (Color){25, 38, 42, 175});
-        DrawText("- Don't miss any of them", 30, 23, 20, (Color){238, 231, 206, 255});
-        DrawText(TextFormat("%02i / 200", enemyCounter),
-                 30, 49, 15, (Color){220, 226, 219, 255});
-        DrawFPS(gameTarget.texture.width - 82, 20);
-        DrawCircle(gameTarget.texture.width / 2, gameTarget.texture.height / 2,
-                   2.0f, (Color){245, 242, 224, 190});
+        if (showMenu)
+        {
+            Vector2 mouse = GetMousePosition();
+            mouse.x *= (float)gameTarget.texture.width / GetScreenWidth();
+            mouse.y *= (float)gameTarget.texture.height / GetScreenHeight();
+            float buttonWidth = 280.0f;
+            float buttonHeight = 66.0f;
+            float buttonX = (gameTarget.texture.width - buttonWidth) * 0.5f;
+            float firstButtonY = gameTarget.texture.height * 0.52f;
+            Rectangle playButton = {buttonX, firstButtonY,
+                                    buttonWidth, buttonHeight};
+            Rectangle quitButton = {buttonX, firstButtonY + 84.0f,
+                                    buttonWidth, buttonHeight};
+            int titleSize = 76;
+            const char *title = "Whispers";
+            DrawText(title,
+                     (gameTarget.texture.width - MeasureText(title, titleSize)) / 2,
+                     (int)(gameTarget.texture.height * 0.25f), titleSize,
+                     (Color){245, 239, 220, 255});
+
+            bool playHovered = CheckCollisionPointRec(mouse, playButton);
+            DrawRectangleRounded(playButton, 0.24f, 10,
+                                 playHovered ? (Color){221, 194, 132, 240}
+                                             : (Color){27, 34, 34, 220});
+            const char *playLabel = "Play";
+            DrawText(playLabel,
+                     (gameTarget.texture.width - MeasureText(playLabel, 28)) / 2,
+                     (int)(playButton.y + 17.0f), 28,
+                     playHovered ? (Color){20, 25, 24, 255} : RAYWHITE);
+
+            bool quitHovered = CheckCollisionPointRec(mouse, quitButton);
+            DrawRectangleRounded(quitButton, 0.24f, 10,
+                                 quitHovered ? (Color){221, 194, 132, 240}
+                                             : (Color){27, 34, 34, 220});
+            const char *quitLabel = "Quit";
+            DrawText(quitLabel,
+                     (gameTarget.texture.width - MeasureText(quitLabel, 28)) / 2,
+                     (int)(quitButton.y + 17.0f), 28,
+                     quitHovered ? (Color){20, 25, 24, 255} : RAYWHITE);
+        }
+        else
+        {
+            WeaponDrawHUD(&weapon, gameTarget.texture.width,
+                          gameTarget.texture.height);
+            DrawRectangleRounded((Rectangle){16, 16, 465, 58}, 0.25f, 8,
+                                 (Color){25, 38, 42, 175});
+            DrawText("- Don't miss any of them", 30, 23, 20,
+                     (Color){238, 231, 206, 255});
+            DrawText(TextFormat("%02i / 200", enemyCounter),
+                     30, 49, 15, (Color){220, 226, 219, 255});
+            DrawFPS(gameTarget.texture.width - 82, 20);
+            DrawCircle(gameTarget.texture.width / 2, gameTarget.texture.height / 2,
+                       2.0f, (Color){245, 242, 224, 190});
+        }
         EndTextureMode();
 
-        Rectangle gameSource = {0, 0, (float)gameTarget.texture.width,
-                                -(float)gameTarget.texture.height};
-        Texture2D cameraTexture = gameTarget.texture;
-        if (plainShader.id > 0)
-        {
-            float plainTime = (float)GetTime();
-            float plainProgress = 0.07f;
-            Vector2 plainDirection = {1.0f, 0.0f};
-            if (plainTimeLocation >= 0)
-                SetShaderValue(plainShader, plainTimeLocation, &plainTime,
-                               SHADER_UNIFORM_FLOAT);
-            if (plainProgressLocation >= 0)
-                SetShaderValue(plainShader, plainProgressLocation, &plainProgress,
-                               SHADER_UNIFORM_FLOAT);
-            if (plainDirectionLocation >= 0)
-                SetShaderValue(plainShader, plainDirectionLocation, &plainDirection,
-                               SHADER_UNIFORM_VEC2);
-
-            BeginTextureMode(cameraTarget);
-            ClearBackground(BLACK);
-            BeginShaderMode(plainShader);
-            DrawTextureRec(gameTarget.texture, gameSource, (Vector2){0, 0}, WHITE);
-            EndShaderMode();
-            EndTextureMode();
-            cameraTexture = cameraTarget.texture;
-        }
+        Texture2D cameraTexture = ApplyPlainShader(
+            plainShader, cameraTarget, gameTarget.texture,
+            plainTimeLocation, plainProgressLocation,
+            plainDirectionLocation);
 
         ClearBackground(BLACK);
         Rectangle cameraSource = {0, 0, (float)cameraTexture.width,
                                   -(float)cameraTexture.height};
         if (playerDead && deathShader.id > 0)
         {
-            UpdateMusicStream(musicDeath);
             float deathElapsed = (float)(GetTime() - playerDeathTime);
             if (deathTimeLocation >= 0)
                 SetShaderValue(deathShader, deathTimeLocation,
@@ -272,6 +547,12 @@ int main(void)
                                        (float)GetScreenHeight()},
                            (Vector2){0, 0}, 0.0f, WHITE);
             EndShaderMode();
+        }
+        else if (!playerDead && ascension.active)
+        {
+            DrawAscension(&ascension, cameraTexture,
+                          (Rectangle){0, 0, (float)GetScreenWidth(),
+                                      (float)GetScreenHeight()});
         }
         else if (!playerDead && player.sprinting && dashShader.id > 0)
         {
@@ -309,10 +590,10 @@ int main(void)
                                        (float)GetScreenHeight()},
                            (Vector2){0, 0}, 0.0f, WHITE);
         }
+        // Render dialogue on the real screen after post-processing so it stays
+        // legible and uses the actual window dimensions (including fullscreen).
+        DrawSay();
         EndDrawing();
-
-        if (playerDead && GetTime() - playerDeathTime >= 5.0)
-            break;
     }
 
     EnableCursor();
@@ -329,14 +610,18 @@ int main(void)
         UnloadShader(plainShader);
     if (cloudShader.id > 0)
         UnloadShader(cloudShader);
+    UnloadAscension(&ascension);
     UnloadModel(sunModel);
     UnloadSound(pistolShot);
     UnloadSound(pistolReload);
     UnloadMusicStream(musicAmbient);
     UnloadMusicStream(musicDeath);
     CloseAudioDevice();
-    WeaponUnload(&weapon);
-    EnemySystemUnload(&enemies);
+    if (systemsReady)
+    {
+        WeaponUnload(&weapon);
+        EnemySystemUnload(&enemies);
+    }
     WorldUnload();
     CloseWindow();
     return 0;
