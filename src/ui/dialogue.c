@@ -3,10 +3,21 @@
 
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
-static char activeText[1024];
+typedef struct SayMessage
+{
+    struct SayMessage *next;
+    char text[];
+} SayMessage;
+
+static SayMessage *queueHead;
+static SayMessage *queueTail;
+static SayMessage *activeMessage;
 static double activeUntil;
+
+#define SAY_DISPLAY_SECONDS 5.0
 
 static void CopyString(char *destination, size_t capacity, const char *source)
 {
@@ -35,13 +46,40 @@ void say(const char *text)
     if (text == NULL || text[0] == '\0')
         return;
 
-    CopyString(activeText, sizeof(activeText), text);
-    activeUntil = GetTime() + 3.0;
+    size_t textLength = strlen(text);
+    SayMessage *message = malloc(sizeof(*message) + textLength + 1);
+    if (message == NULL)
+        return;
+
+    message->next = NULL;
+    memcpy(message->text, text, textLength + 1);
+
+    if (queueTail != NULL)
+        queueTail->next = message;
+    else
+        queueHead = message;
+    queueTail = message;
 }
 
 void DrawSay(void)
 {
-    if (activeText[0] == '\0' || GetTime() >= activeUntil)
+    double now = GetTime();
+    if (activeMessage != NULL && now >= activeUntil)
+    {
+        free(activeMessage);
+        activeMessage = NULL;
+    }
+
+    if (activeMessage == NULL && queueHead != NULL)
+    {
+        activeMessage = queueHead;
+        queueHead = queueHead->next;
+        if (queueHead == NULL)
+            queueTail = NULL;
+        activeUntil = now + SAY_DISPLAY_SECONDS;
+    }
+
+    if (activeMessage == NULL)
         return;
 
     const int screenWidth = GetScreenWidth();
@@ -54,7 +92,7 @@ void DrawSay(void)
     char word[512] = {0};
     size_t outputLength = 0;
     size_t lineLength = 0;
-    const char *cursor = activeText;
+    const char *cursor = activeMessage->text;
 
     while (*cursor != '\0' && outputLength + 2 < sizeof(wrapped))
     {
@@ -133,4 +171,22 @@ void DrawSay(void)
             break;
         lineStart = lineEnd + 1;
     }
+}
+
+void ClearSayQueue(void)
+{
+    free(activeMessage);
+    activeMessage = NULL;
+
+    SayMessage *message = queueHead;
+    while (message != NULL)
+    {
+        SayMessage *next = message->next;
+        free(message);
+        message = next;
+    }
+
+    queueHead = NULL;
+    queueTail = NULL;
+    activeUntil = 0.0;
 }

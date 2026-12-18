@@ -5,6 +5,8 @@
 #include <math.h>
 #include <stddef.h>
 
+#define ENEMY_ANIMATION_FPS 24.0f
+#define ENEMY_WALK_SPEED_MULTIPLIER 15.0f
 #define ENEMY_MODEL_PATH "assets/enemies/enemy-animated.glb"
 #define INITIAL_ENEMY_COUNT 3
 #define ENEMY_SIGHT_RANGE 100.0f
@@ -374,7 +376,7 @@ void EnemySystemUpdate(EnemySystem *system, const Player *player, bool playerFir
             if (system->deathAnimation >= 0 && system->animationCount > 0)
             {
                 ModelAnimation death = system->animations[system->deathAnimation];
-                enemy->animationFrame += deltaTime * 24.0f;
+                enemy->animationFrame += deltaTime * ENEMY_ANIMATION_FPS;
                 if (enemy->animationFrame >= (float)(death.keyframeCount - 1))
                     enemy->animationFrame = (float)(death.keyframeCount - 1);
             }
@@ -451,7 +453,11 @@ void EnemySystemUpdate(EnemySystem *system, const Player *player, bool playerFir
             }
             else if (animation.keyframeCount > 1)
             {
-                enemy->animationFrame = fmodf(enemy->animationFrame + deltaTime * 24.0f,
+                float playbackSpeed = ENEMY_ANIMATION_FPS;
+                if (enemy->animationIndex == system->walkAnimation)
+                    playbackSpeed *= ENEMY_WALK_SPEED_MULTIPLIER;
+
+                enemy->animationFrame = fmodf(enemy->animationFrame + deltaTime * playbackSpeed,
                                               (float)animation.keyframeCount);
             }
         }

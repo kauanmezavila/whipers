@@ -128,6 +128,31 @@ static void DrawAscensionEnding(const Ascension *ascension,
     DrawText(line, x, y, fontSize, color);
 }
 
+static void DrawDashIndicator(int screenWidth, int screenHeight)
+{
+    float scale = fmaxf(0.75f, fminf((float)screenWidth / 1280.0f,
+                                    (float)screenHeight / 720.0f));
+    float x = 46.0f * scale;
+    float y = (float)screenHeight - 82.0f * scale;
+    float triangleWidth = 25.0f * scale;
+    float triangleHeight = 36.0f * scale;
+
+    Color fastColor = RAYWHITE;
+    DrawTriangle((Vector2){x, y},
+                 (Vector2){x, y + triangleHeight},
+                 (Vector2){x + triangleWidth, y + triangleHeight * 0.5f},
+                 fastColor);
+    DrawTriangle((Vector2){x + triangleWidth * 0.78f, y},
+                 (Vector2){x + triangleWidth * 0.78f,
+                           y + triangleHeight},
+                 (Vector2){x + triangleWidth * 1.78f,
+                           y + triangleHeight * 0.5f},
+                 fastColor);
+
+    DrawText("2x", (int)(x + triangleWidth * 2.5f), (int)(y + 4.0f * scale),
+             (int)(28.0f * scale), RAYWHITE);
+}
+
 int main(void)
 {
     InitWindow(1280, 720, "Whispers");
@@ -219,6 +244,10 @@ int main(void)
 
     int tick = 0;
     float tickAccumulator = 0.0f;
+    bool introLineSaid = false;
+    bool enemyDialogue3Said = false;
+    bool enemyDialogue4Said = false;
+    bool enemyDialogue5Said = false;
     while (running && !WindowShouldClose())
     {
         if (IsKeyPressed(KEY_F11))
@@ -256,6 +285,10 @@ int main(void)
                 showMenu = false;
                 tick = 0;
                 tickAccumulator = 0.0f;
+                introLineSaid = false;
+                enemyDialogue3Said = false;
+                enemyDialogue4Said = false;
+                enemyDialogue5Said = false;
                 DisableCursor();
                 Vector3 forward = Vector3Normalize(
                     Vector3Subtract(player.camera.target, player.camera.position));
@@ -289,8 +322,29 @@ int main(void)
             WeaponUpdate(&weapon, player.camera);
             EnemySystemUpdate(&enemies, &player, weapon.shotThisFrame);
 
-            if (tick == 2000)
-                say("What it this place?");
+            if (!introLineSaid && tick >= 1)
+            {
+                say("HAAAA where im falling??");
+                introLineSaid = true;
+            }
+
+            if (enemyCounter >= 3 && !enemyDialogue3Said)
+            {
+                say("What are those things?? Good luck that i was with my gun before i come here...");
+                enemyDialogue3Said = true;
+            }
+
+            if (enemyCounter >= 4 && !enemyDialogue4Said)
+            {
+                say("What is this place? Am i dead?");
+                enemyDialogue4Said = true;
+            }
+
+            if (enemyCounter >= 5 && !enemyDialogue5Said)
+            {
+                say("I only remember of grabing my gun because someone broke in my house...");
+                enemyDialogue5Said = true;
+            }
 
             if (weapon.shotThisFrame)
             {
@@ -378,6 +432,10 @@ int main(void)
             enemyCounter = 0;
             tick = 0;
             tickAccumulator = 0.0f;
+            introLineSaid = false;
+            enemyDialogue3Said = false;
+            enemyDialogue4Said = false;
+            enemyDialogue5Said = false;
 
             // Keep the loaded ascension shader, but clear this run's state.
             ascension.active = false;
@@ -519,11 +577,14 @@ int main(void)
                                  (Color){25, 38, 42, 175});
             DrawText("- Don't miss any of them", 30, 23, 20,
                      (Color){238, 231, 206, 255});
-            DrawText(TextFormat("%02i / 200", enemyCounter),
+            DrawText(TextFormat("%02i / 20", enemyCounter),
                      30, 49, 15, (Color){220, 226, 219, 255});
             DrawFPS(gameTarget.texture.width - 82, 20);
             DrawCircle(gameTarget.texture.width / 2, gameTarget.texture.height / 2,
                        2.0f, (Color){245, 242, 224, 190});
+            if (!playerDead && player.sprinting)
+                DrawDashIndicator(gameTarget.texture.width,
+                                  gameTarget.texture.height);
         }
         EndTextureMode();
 
@@ -622,6 +683,7 @@ int main(void)
         WeaponUnload(&weapon);
         EnemySystemUnload(&enemies);
     }
+    ClearSayQueue();
     WorldUnload();
     CloseWindow();
     return 0;
