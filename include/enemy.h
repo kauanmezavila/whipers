@@ -5,7 +5,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define ENEMY_MAX_COUNT 5
+#define ENEMY_MAX_COUNT 12
 
 typedef enum EnemyState
 {
@@ -75,10 +75,14 @@ typedef struct EnemySystem
     float modelScale;
     uint32_t randomState;
     double nextSpawnTime;
+    float frenzyIntensity;
+    bool frenzyMode;
     bool initialized;
 } EnemySystem;
 
 void EnemySystemInit(EnemySystem *system, Vector3 playerPosition);
+void EnemySystemSetFrenzyIntensity(EnemySystem *system, float intensity);
+void EnemySystemSetFrenzy(EnemySystem *system, bool enabled);
 void EnemySystemUpdate(EnemySystem *system, const Player *player, bool playerFired);
 void EnemySystemDraw(EnemySystem *system);
 void EnemySystemUnload(EnemySystem *system);

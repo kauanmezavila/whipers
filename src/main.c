@@ -9,8 +9,21 @@
 #include "dialogue.h"
 
 #include <math.h>
+#include <stddef.h>
 
 #define GAME_TICK_RATE 60.0f
+#define HAZE_PRELUDE_FALLBACK_DURATION 8.0
+#define HAZE_FRENZY_FALLBACK_DURATION 30.0
+#define HAZE_CALM_DURATION 5.0
+
+typedef enum HazePhase
+{
+    HAZE_PHASE_WAITING = 0,
+    HAZE_PHASE_PRELUDE,
+    HAZE_PHASE_FRENZY,
+    HAZE_PHASE_CALM,
+    HAZE_PHASE_ASCENSION
+} HazePhase;
 
 typedef struct
 {
@@ -131,7 +144,7 @@ static void DrawAscensionEnding(const Ascension *ascension,
 static void DrawDashIndicator(int screenWidth, int screenHeight)
 {
     float scale = fmaxf(0.75f, fminf((float)screenWidth / 1280.0f,
-                                    (float)screenHeight / 720.0f));
+                                     (float)screenHeight / 720.0f));
     float x = 46.0f * scale;
     float y = (float)screenHeight - 82.0f * scale;
     float triangleWidth = 25.0f * scale;
@@ -153,6 +166,31 @@ static void DrawDashIndicator(int screenWidth, int screenHeight)
              (int)(28.0f * scale), RAYWHITE);
 }
 
+static void DrawCalmGlow(Vector3 sunPosition, Camera3D camera, float progress)
+{
+    Vector2 sunScreenPosition = GetWorldToScreen(sunPosition, camera);
+    float radius = 75.0f + 115.0f * progress;
+    unsigned char alpha = (unsigned char)(18.0f + 54.0f * progress);
+    Color glow = (Color){255, 236, 190, alpha};
+    DrawCircleGradient(sunScreenPosition, radius, glow,
+                       (Color){255, 236, 190, 0});
+}
+
+static void SwitchMusic(Music **currentMusic, Music *nextMusic)
+{
+    if (currentMusic == NULL || nextMusic == NULL || *currentMusic == nextMusic)
+        return;
+
+    if (*currentMusic != NULL)
+    {
+        StopMusicStream(**currentMusic);
+        SeekMusicStream(**currentMusic, 0.0f);
+    }
+
+    *currentMusic = nextMusic;
+    PlayMusicStream(**currentMusic);
+}
+
 int main(void)
 {
     InitWindow(1280, 720, "Whispers");
@@ -160,17 +198,31 @@ int main(void)
 
     Shader cloudShader = LoadShader("assets/shaders/cloud.vs", "assets/shaders/cloud.fs");
     Shader deathShader = {0};
+    Shader hazeShader = LoadShader(0, "assets/shaders/haze.fs");
     Shader dashShader = LoadShader(0, "assets/shaders/dash.fs");
     Shader plainShader = LoadShader(0, "assets/shaders/plain.fs");
     Ascension ascension;
     InitAscension(&ascension);
     int deathTimeLocation = -1;
+    int hazeTimeLocation = -1;
+    int hazeIntensityLocation = -1;
+    int hazePulseLocation = -1;
     int dashTimeLocation = -1;
     int dashProgressLocation = -1;
     int dashDirectionLocation = -1;
     int plainTimeLocation = -1;
     int plainProgressLocation = -1;
     int plainDirectionLocation = -1;
+    if (hazeShader.id > 0)
+    {
+        hazeTimeLocation = GetShaderLocation(hazeShader, "uTime");
+        hazeIntensityLocation = GetShaderLocation(hazeShader, "uIntensity");
+        hazePulseLocation = GetShaderLocation(hazeShader, "uPulse");
+    }
+    else
+    {
+        TraceLog(LOG_WARNING, "Haze shader failed to load; the event will run without its visual filter.");
+    }
     if (dashShader.id > 0)
     {
         dashTimeLocation = GetShaderLocation(dashShader, "time");
@@ -227,8 +279,13 @@ int main(void)
     InitAudioDevice();
     Sound pistolShot = LoadSound("assets/audio/gun-shot.mp3");
     Sound pistolReload = LoadSound("assets/audio/gun-reload.mp3");
+    Sound machineGunShot = LoadSound("assets/audio/machine-shot.mp3");
+    Sound machineGunReload = LoadSound("assets/audio/machine-reload.mp3");
     Music musicAmbient = LoadMusicStream("assets/audio/ambient.mp3");
     Music musicDeath = LoadMusicStream("assets/audio/death.mp3");
+    Music musicHazePrelude = LoadMusicStream("assets/audio/hazeOne.mp3");
+    Music musicHaze = LoadMusicStream("assets/audio/hazeTwo.mp3");
+    Music *currentMusic = &musicAmbient;
     PlayMusicStream(musicAmbient);
     EnableCursor();
 
@@ -241,6 +298,12 @@ int main(void)
     bool running = true;
 
     int enemyCounter = 0;
+    HazePhase hazePhase = HAZE_PHASE_WAITING;
+    double hazePhaseStartTime = 0.0;
+    Music *hazePreludeTrack = &musicHazePrelude;
+    Music *hazeFrenzyTrack = &musicHaze;
+    double hazePreludeDuration = HAZE_PRELUDE_FALLBACK_DURATION;
+    double hazeFrenzyDuration = HAZE_FRENZY_FALLBACK_DURATION;
 
     int tick = 0;
     float tickAccumulator = 0.0f;
@@ -253,10 +316,7 @@ int main(void)
         if (IsKeyPressed(KEY_F11))
             ToggleFullscreen();
 
-        if (playerDead)
-            UpdateMusicStream(musicDeath);
-        else
-            UpdateMusicStream(musicAmbient);
+        UpdateMusicStream(*currentMusic);
 
         if (showMenu)
         {
@@ -285,6 +345,8 @@ int main(void)
                 showMenu = false;
                 tick = 0;
                 tickAccumulator = 0.0f;
+                hazePhase = HAZE_PHASE_WAITING;
+                hazePhaseStartTime = 0.0;
                 introLineSaid = false;
                 enemyDialogue3Said = false;
                 enemyDialogue4Said = false;
@@ -319,7 +381,12 @@ int main(void)
             }
             PlayerUpdate(&player);
             WorldUpdate(player.camera.position);
-            WeaponUpdate(&weapon, player.camera);
+            if (hazePhase != HAZE_PHASE_CALM)
+                WeaponUpdate(&weapon, player.camera);
+            else
+            {
+                weapon.shotThisFrame = false;
+            }
             EnemySystemUpdate(&enemies, &player, weapon.shotThisFrame);
 
             if (!introLineSaid && tick >= 1)
@@ -354,12 +421,13 @@ int main(void)
                     if (WeaponHitsBox(&weapon, EnemyGetBounds(&enemies, i), &hitPoint))
                         EnemyApplyDamage(&enemies, i, WeaponGetDamage(&weapon));
                 }
-                PlaySound(pistolShot);
+                if (!weapon.automaticFire)
+                    PlaySound(pistolShot);
             }
 
             if (weapon.reloadTrigger)
             {
-                PlaySound(pistolReload);
+                PlaySound(weapon.automaticFire ? machineGunReload : pistolReload);
                 say("Damn, this gun needs a bigger magazine...");
                 weapon.reloadTrigger = false;
             }
@@ -379,8 +447,7 @@ int main(void)
                         continue;
                     playerDead = true;
                     playerDeathTime = GetTime();
-                    StopMusicStream(musicAmbient);
-                    PlayMusicStream(musicDeath);
+                    SwitchMusic(&currentMusic, &musicDeath);
                     deathShader = LoadShader(0, "assets/shaders/death.fs");
                     if (deathShader.id == 0)
                         TraceLog(LOG_WARNING, "Death shader failed to load; showing the scene without its filter.");
@@ -390,19 +457,84 @@ int main(void)
                 }
             }
 
-            if (!playerDead && enemyCounter >= 20)
+            if (!playerDead && hazePhase == HAZE_PHASE_WAITING &&
+                enemyCounter >= 20)
             {
-                Vector3 ascensionSunPosition = {
-                    player.camera.position.x + 72.0f,
-                    player.camera.position.y + 48.0f,
-                    player.camera.position.z - 120.0f};
-                StartAscension(&ascension, player.camera.position,
-                               ascensionSunPosition);
+                hazePreludeTrack = &musicHazePrelude;
+                hazeFrenzyTrack = &musicHaze;
+                hazePreludeDuration = GetMusicTimeLength(*hazePreludeTrack);
+                hazeFrenzyDuration = GetMusicTimeLength(*hazeFrenzyTrack);
+                if (hazePreludeDuration <= 0.0)
+                    hazePreludeDuration = HAZE_PRELUDE_FALLBACK_DURATION;
+                if (hazeFrenzyDuration <= 0.0)
+                    hazeFrenzyDuration = HAZE_FRENZY_FALLBACK_DURATION;
+
+                hazePhase = HAZE_PHASE_PRELUDE;
+                hazePhaseStartTime = GetTime();
+                SwitchMusic(&currentMusic, hazePreludeTrack);
+                say("What? why in felling weird...");
             }
+        }
+
+        if (!showMenu && !playerDead && hazePhase == HAZE_PHASE_PRELUDE)
+        {
+            float preludeProgress = (float)((GetTime() - hazePhaseStartTime) /
+                                            hazePreludeDuration);
+            preludeProgress = fmaxf(0.0f, fminf(1.0f, preludeProgress));
+            EnemySystemSetFrenzyIntensity(&enemies, preludeProgress);
+
+            if (preludeProgress >= 1.0f)
+            {
+                hazePhase = HAZE_PHASE_FRENZY;
+                hazePhaseStartTime = GetTime();
+                WeaponActivateMachineGun(&weapon);
+                SwitchMusic(&currentMusic, hazeFrenzyTrack);
+                EnemySystemSetFrenzy(&enemies, true);
+                say("Damn.");
+            }
+        }
+
+        if (!showMenu && !playerDead && hazePhase == HAZE_PHASE_FRENZY &&
+            GetTime() - hazePhaseStartTime >= hazeFrenzyDuration)
+        {
+            hazePhase = HAZE_PHASE_CALM;
+            hazePhaseStartTime = GetTime();
+            SwitchMusic(&currentMusic, &musicAmbient);
+            EnemySystemSetFrenzy(&enemies, false);
+            say("It's quiet again...");
+        }
+
+        if (!showMenu && !playerDead && hazePhase == HAZE_PHASE_CALM &&
+            GetTime() - hazePhaseStartTime >= HAZE_CALM_DURATION)
+        {
+            Vector3 ascensionSunPosition = {
+                player.camera.position.x + 72.0f,
+                player.camera.position.y + 48.0f,
+                player.camera.position.z - 120.0f};
+            hazePhase = HAZE_PHASE_ASCENSION;
+            StartAscension(&ascension, player.camera.position,
+                           ascensionSunPosition);
         }
 
         if (ascension.active || ascension.completed)
             UpdateAscension(&ascension, GetFrameTime());
+
+        bool machineGunTriggerHeld = !showMenu && !playerDead &&
+                                     hazePhase != HAZE_PHASE_CALM &&
+                                     hazePhase != HAZE_PHASE_ASCENSION &&
+                                     weapon.automaticFire &&
+                                     !weapon.reloading &&
+                                     weapon.ammoInMagazine > 0 &&
+                                     IsMouseButtonDown(MOUSE_BUTTON_LEFT);
+        if (machineGunTriggerHeld)
+        {
+            if (!IsSoundPlaying(machineGunShot))
+                PlaySound(machineGunShot);
+        }
+        else if (IsSoundPlaying(machineGunShot))
+        {
+            StopSound(machineGunShot);
+        }
 
         // Death holds its effect for five seconds; the ending holds its final
         // card for three seconds before returning to a fresh title menu.
@@ -424,12 +556,13 @@ int main(void)
                 deathTimeLocation = -1;
             }
 
-            StopMusicStream(musicDeath);
-            PlayMusicStream(musicAmbient);
+            SwitchMusic(&currentMusic, &musicAmbient);
             playerDead = false;
             playerDeathTime = 0.0;
             showMenu = true;
             enemyCounter = 0;
+            hazePhase = HAZE_PHASE_WAITING;
+            hazePhaseStartTime = 0.0;
             tick = 0;
             tickAccumulator = 0.0f;
             introLineSaid = false;
@@ -478,7 +611,8 @@ int main(void)
                                   : (Vector3){player.camera.position.x + 72.0f,
                                               player.camera.position.y + 48.0f,
                                               player.camera.position.z - 120.0f};
-        if (!playerDead && (ascension.active || ascension.completed))
+        if (!playerDead && (ascension.active || ascension.completed ||
+                            hazePhase == HAZE_PHASE_CALM))
             TurnCameraToward(&player.camera, sunPosition, GetFrameTime());
 
         if (ascension.completed)
@@ -524,7 +658,6 @@ int main(void)
         if (!showMenu)
         {
             EnemySystemDraw(&enemies);
-            WeaponDrawWorld(&weapon);
         }
         EndMode3D();
 
@@ -615,6 +748,39 @@ int main(void)
                           (Rectangle){0, 0, (float)GetScreenWidth(),
                                       (float)GetScreenHeight()});
         }
+        else if (!playerDead &&
+                 (hazePhase == HAZE_PHASE_PRELUDE ||
+                  hazePhase == HAZE_PHASE_FRENZY) &&
+                 hazeShader.id > 0)
+        {
+            float hazeTime = (float)GetTime();
+            float hazeIntensity = 1.45f;
+            if (hazePhase == HAZE_PHASE_PRELUDE)
+            {
+                float preludeProgress = (float)((GetTime() - hazePhaseStartTime) /
+                                                hazePreludeDuration);
+                preludeProgress = fmaxf(0.0f, fminf(1.0f, preludeProgress));
+                hazeIntensity = 0.08f + 0.82f * preludeProgress;
+            }
+            float hazePulse = hazePhase == HAZE_PHASE_FRENZY
+                                  ? 0.85f + 0.45f * sinf(hazeTime * 2.7f)
+                                  : 0.72f + 0.28f * sinf(hazeTime * 2.7f);
+            if (hazeTimeLocation >= 0)
+                SetShaderValue(hazeShader, hazeTimeLocation, &hazeTime,
+                               SHADER_UNIFORM_FLOAT);
+            if (hazeIntensityLocation >= 0)
+                SetShaderValue(hazeShader, hazeIntensityLocation,
+                               &hazeIntensity, SHADER_UNIFORM_FLOAT);
+            if (hazePulseLocation >= 0)
+                SetShaderValue(hazeShader, hazePulseLocation, &hazePulse,
+                               SHADER_UNIFORM_FLOAT);
+            BeginShaderMode(hazeShader);
+            DrawTexturePro(cameraTexture, cameraSource,
+                           (Rectangle){0, 0, (float)GetScreenWidth(),
+                                       (float)GetScreenHeight()},
+                           (Vector2){0, 0}, 0.0f, WHITE);
+            EndShaderMode();
+        }
         else if (!playerDead && player.sprinting && dashShader.id > 0)
         {
             Vector3 forward = Vector3Normalize(
@@ -651,6 +817,31 @@ int main(void)
                                        (float)GetScreenHeight()},
                            (Vector2){0, 0}, 0.0f, WHITE);
         }
+        if (!playerDead &&
+            (hazePhase == HAZE_PHASE_PRELUDE ||
+             hazePhase == HAZE_PHASE_FRENZY))
+        {
+            double phaseElapsed = GetTime() - hazePhaseStartTime;
+            double remaining = hazePhase == HAZE_PHASE_PRELUDE
+                                   ? hazePreludeDuration + hazeFrenzyDuration - phaseElapsed
+                                   : hazeFrenzyDuration - phaseElapsed;
+            int remainingSeconds = (int)ceil(fmax(0.0, remaining));
+            const char *timer = TextFormat("HAZE %02d:%02d",
+                                           remainingSeconds / 60,
+                                           remainingSeconds % 60);
+            int timerFontSize = 30;
+            int timerX = (GetScreenWidth() - MeasureText(timer, timerFontSize)) / 2;
+            DrawText(timer, timerX + 2, 22, timerFontSize, (Color){0, 0, 0, 190});
+            DrawText(timer, timerX, 20, timerFontSize,
+                     (Color){235, 38, 48, 255});
+        }
+        if (!playerDead && hazePhase == HAZE_PHASE_CALM)
+        {
+            float calmProgress = (float)((GetTime() - hazePhaseStartTime) /
+                                         HAZE_CALM_DURATION);
+            calmProgress = fmaxf(0.0f, fminf(1.0f, calmProgress));
+            DrawCalmGlow(sunPosition, player.camera, calmProgress);
+        }
         // Render dialogue on the real screen after post-processing so it stays
         // legible and uses the actual window dimensions (including fullscreen).
         DrawSay();
@@ -665,6 +856,8 @@ int main(void)
     UnloadRenderTexture(cameraTarget);
     if (deathShader.id > 0)
         UnloadShader(deathShader);
+    if (hazeShader.id > 0)
+        UnloadShader(hazeShader);
     if (dashShader.id > 0)
         UnloadShader(dashShader);
     if (plainShader.id > 0)
@@ -675,8 +868,12 @@ int main(void)
     UnloadModel(sunModel);
     UnloadSound(pistolShot);
     UnloadSound(pistolReload);
+    UnloadSound(machineGunShot);
+    UnloadSound(machineGunReload);
     UnloadMusicStream(musicAmbient);
     UnloadMusicStream(musicDeath);
+    UnloadMusicStream(musicHazePrelude);
+    UnloadMusicStream(musicHaze);
     CloseAudioDevice();
     if (systemsReady)
     {

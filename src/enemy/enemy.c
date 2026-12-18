@@ -188,6 +188,38 @@ void EnemySystemInit(EnemySystem *system, Vector3 playerPosition)
     system->initialized = true;
 }
 
+void EnemySystemSetFrenzy(EnemySystem *system, bool enabled)
+{
+    if (system == NULL || !system->initialized || system->frenzyMode == enabled)
+        return;
+
+    system->frenzyMode = enabled;
+    if (enabled)
+    {
+        system->frenzyIntensity = 1.0f;
+        system->nextSpawnTime = GetTime();
+        return;
+    }
+
+    // The calm phase should actually be safe: remove remaining threats and
+    // prevent the normal ambient spawn timer from restarting.
+    for (int i = 0; i < ENEMY_MAX_COUNT; i++)
+        system->enemies[i].active = false;
+    system->frenzyIntensity = 0.0f;
+    system->nextSpawnTime = INFINITY;
+}
+
+void EnemySystemSetFrenzyIntensity(EnemySystem *system, float intensity)
+{
+    if (system == NULL || !system->initialized || system->frenzyMode)
+        return;
+
+    intensity = fmaxf(0.0f, fminf(1.0f, intensity));
+    if (system->frenzyIntensity <= 0.0f && intensity > 0.0f)
+        system->nextSpawnTime = GetTime() + 4.0;
+    system->frenzyIntensity = intensity;
+}
+
 static bool HasLineOfSight(Vector3 enemyPosition, Vector3 playerPosition)
 {
     Vector3 start = Vector3Add(enemyPosition, (Vector3){0.0f, 1.45f, 0.0f});
@@ -357,7 +389,14 @@ void EnemySystemUpdate(EnemySystem *system, const Player *player, bool playerFir
             if (!system->enemies[i].active)
             {
                 SpawnEnemy(system, &system->enemies[i], playerPosition);
-                system->nextSpawnTime = now + RandomRange(system, 12.0f, 22.0f);
+                float spawnDelayMin = system->frenzyIntensity > 0.0f
+                                          ? 4.0f + (0.35f - 4.0f) * system->frenzyIntensity
+                                          : 12.0f;
+                float spawnDelayMax = system->frenzyIntensity > 0.0f
+                                          ? 6.0f + (0.65f - 6.0f) * system->frenzyIntensity
+                                          : 22.0f;
+                system->nextSpawnTime = now + RandomRange(
+                    system, spawnDelayMin, spawnDelayMax);
                 break;
             }
         }
@@ -443,7 +482,8 @@ void EnemySystemUpdate(EnemySystem *system, const Player *player, bool playerFir
             float lastFrame = (float)(animation.keyframeCount - 1);
             if (enemy->animationOneShot)
             {
-                enemy->animationFrame += deltaTime * 24.0f;
+                // One-shot clips such as attack/death always use the base rate.
+                enemy->animationFrame += deltaTime * ENEMY_ANIMATION_FPS;
                 if (enemy->animationFrame >= lastFrame)
                 {
                     enemy->animationIndex = system->idleAnimation;
@@ -454,6 +494,7 @@ void EnemySystemUpdate(EnemySystem *system, const Player *player, bool playerFir
             else if (animation.keyframeCount > 1)
             {
                 float playbackSpeed = ENEMY_ANIMATION_FPS;
+                // Only the looping Walk clip receives the speed multiplier.
                 if (enemy->animationIndex == system->walkAnimation)
                     playbackSpeed *= ENEMY_WALK_SPEED_MULTIPLIER;
 

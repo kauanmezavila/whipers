@@ -8,8 +8,12 @@ typedef struct Weapon
 {
     Texture2D sprite;
     Texture2D spriteShot;
+    Texture2D machineGunSprite;
+    Texture2D machineGunSpriteShot;
     bool spriteLoaded;
     bool shotSpriteLoaded;
+    bool machineGunSpriteLoaded;
+    bool machineGunShotSpriteLoaded;
 
     int magazineCapacity;
     int ammoInMagazine;
@@ -21,8 +25,8 @@ typedef struct Weapon
     double reloadEndTime;
     double tracerEndTime;
     bool reloading;
+    bool automaticFire;
     bool shotThisFrame;
-    bool tracerActive;
     bool tracerHitTerrain;
     bool reloadTrigger;
 
@@ -31,8 +35,8 @@ typedef struct Weapon
 } Weapon;
 
 void WeaponInit(Weapon *weapon, Camera3D camera);
+void WeaponActivateMachineGun(Weapon *weapon);
 void WeaponUpdate(Weapon *weapon, Camera3D camera);
-void WeaponDrawWorld(const Weapon *weapon);
 void WeaponDrawHUD(const Weapon *weapon, int viewportWidth, int viewportHeight);
 void WeaponUnload(Weapon *weapon);
 

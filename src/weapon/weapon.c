@@ -9,12 +9,18 @@
 
 #define WEAPON_SPRITE_PATH "assets/weapons/pistol.png"
 #define WEAPON_SHOT_SPRITE_PATH "assets/weapons/pistol-shot.png"
+#define MACHINE_GUN_SPRITE_PATH "assets/weapons/machine-gun.png"
+#define MACHINE_GUN_SHOT_SPRITE_PATH "assets/weapons/machine-gun-shot.png"
 #define PISTOL_MAGAZINE 15
 #define PISTOL_RESERVE 300
 #define PISTOL_DAMAGE 34.0f
 #define PISTOL_RANGE 100.0f
 #define PISTOL_FIRE_INTERVAL 0.22f
 #define PISTOL_RELOAD_TIME 2
+#define MACHINE_GUN_MAGAZINE 100
+#define MACHINE_GUN_RESERVE 900
+#define MACHINE_GUN_DAMAGE 16.0f
+#define MACHINE_GUN_FIRE_INTERVAL 0.075f
 
 static Texture2D LoadSpriteTexture(const char *path)
 {
@@ -145,15 +151,44 @@ void WeaponInit(Weapon *weapon, Camera3D camera)
         if (weapon->shotSpriteLoaded)
             SetTextureFilter(weapon->spriteShot, TEXTURE_FILTER_BILINEAR);
     }
+
+    if (FileExists(MACHINE_GUN_SPRITE_PATH))
+    {
+        weapon->machineGunSprite = LoadSpriteTexture(MACHINE_GUN_SPRITE_PATH);
+        weapon->machineGunSpriteLoaded = weapon->machineGunSprite.id > 0;
+        if (weapon->machineGunSpriteLoaded)
+            SetTextureFilter(weapon->machineGunSprite, TEXTURE_FILTER_BILINEAR);
+    }
+
+    if (FileExists(MACHINE_GUN_SHOT_SPRITE_PATH))
+    {
+        weapon->machineGunSpriteShot = LoadSpriteTexture(MACHINE_GUN_SHOT_SPRITE_PATH);
+        weapon->machineGunShotSpriteLoaded = weapon->machineGunSpriteShot.id > 0;
+        if (weapon->machineGunShotSpriteLoaded)
+            SetTextureFilter(weapon->machineGunSpriteShot,
+                             TEXTURE_FILTER_BILINEAR);
+    }
+}
+
+void WeaponActivateMachineGun(Weapon *weapon)
+{
+    if (weapon == NULL)
+        return;
+
+    weapon->automaticFire = true;
+    weapon->magazineCapacity = MACHINE_GUN_MAGAZINE;
+    weapon->ammoInMagazine = MACHINE_GUN_MAGAZINE;
+    weapon->reserveAmmo = MACHINE_GUN_RESERVE;
+    weapon->damage = MACHINE_GUN_DAMAGE;
+    weapon->fireInterval = MACHINE_GUN_FIRE_INTERVAL;
+    weapon->reloading = false;
+    weapon->nextShotTime = 0.0;
 }
 
 void WeaponUpdate(Weapon *weapon, Camera3D camera)
 {
     double now = GetTime();
     weapon->shotThisFrame = false;
-    if (weapon->tracerActive && now > weapon->tracerEndTime)
-        weapon->tracerActive = false;
-
     if (weapon->reloading && now >= weapon->reloadEndTime)
     {
         int needed = weapon->magazineCapacity - weapon->ammoInMagazine;
@@ -166,7 +201,10 @@ void WeaponUpdate(Weapon *weapon, Camera3D camera)
     if (IsKeyPressed(KEY_R))
         BeginReload(weapon);
 
-    if (!IsMouseButtonPressed(MOUSE_BUTTON_LEFT) || weapon->reloading ||
+    bool triggerPulled = weapon->automaticFire
+                             ? IsMouseButtonDown(MOUSE_BUTTON_LEFT)
+                             : IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
+    if (!triggerPulled || weapon->reloading ||
         now < weapon->nextShotTime)
         return;
 
@@ -195,17 +233,6 @@ void WeaponUpdate(Weapon *weapon, Camera3D camera)
     weapon->nextShotTime = now + weapon->fireInterval;
     weapon->tracerEndTime = now + 0.25;
     weapon->shotThisFrame = true;
-    weapon->tracerActive = true;
-}
-
-void WeaponDrawWorld(const Weapon *weapon)
-{
-    if (!weapon->tracerActive)
-        return;
-
-    DrawLine3D(weapon->shotRay.position, weapon->tracerEnd, (Color){255, 220, 120, 220});
-    if (weapon->tracerHitTerrain)
-        DrawSphere(weapon->tracerEnd, 0.07f, (Color){255, 170, 70, 255});
 }
 
 void WeaponDrawHUD(const Weapon *weapon, int viewportWidth, int viewportHeight)
@@ -213,9 +240,20 @@ void WeaponDrawHUD(const Weapon *weapon, int viewportWidth, int viewportHeight)
     int screenWidth = viewportWidth;
     int screenHeight = viewportHeight;
 
-    const Texture2D *sprite = weapon->spriteLoaded ? &weapon->sprite : NULL;
-    if (weapon->shotSpriteLoaded && GetTime() < weapon->tracerEndTime)
-        sprite = &weapon->spriteShot;
+    const Texture2D *baseSprite = weapon->automaticFire &&
+                                          weapon->machineGunSpriteLoaded
+                                      ? &weapon->machineGunSprite
+                                      : weapon->spriteLoaded ? &weapon->sprite
+                                                             : NULL;
+    const Texture2D *shotSprite = weapon->automaticFire &&
+                                          weapon->machineGunShotSpriteLoaded
+                                      ? &weapon->machineGunSpriteShot
+                                      : weapon->shotSpriteLoaded
+                                            ? &weapon->spriteShot
+                                            : NULL;
+    const Texture2D *sprite = baseSprite;
+    if (shotSprite != NULL && GetTime() < weapon->tracerEndTime)
+        sprite = shotSprite;
 
     if (sprite != NULL)
     {
@@ -237,7 +275,11 @@ void WeaponDrawHUD(const Weapon *weapon, int viewportWidth, int viewportHeight)
 
     const char *ammoText = weapon->reloading
                                ? "RELOADING..."
-                               : TextFormat("%02i / %02i", weapon->ammoInMagazine, weapon->reserveAmmo);
+                           : weapon->automaticFire
+                               ? TextFormat("MG %03i / %03i", weapon->ammoInMagazine,
+                                            weapon->reserveAmmo)
+                               : TextFormat("%02i / %02i", weapon->ammoInMagazine,
+                                            weapon->reserveAmmo);
     int textWidth = MeasureText(ammoText, 20);
     DrawText(ammoText, screenWidth - textWidth - 24, screenHeight - 34,
              20, (Color){242, 237, 218, 235});
@@ -277,5 +319,9 @@ void WeaponUnload(Weapon *weapon)
         UnloadTexture(weapon->sprite);
     if (weapon->shotSpriteLoaded)
         UnloadTexture(weapon->spriteShot);
+    if (weapon->machineGunSpriteLoaded)
+        UnloadTexture(weapon->machineGunSprite);
+    if (weapon->machineGunShotSpriteLoaded)
+        UnloadTexture(weapon->machineGunSpriteShot);
     *weapon = (Weapon){0};
 }
